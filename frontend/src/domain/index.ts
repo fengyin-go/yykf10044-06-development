@@ -14,6 +14,7 @@ import * as zone from './zone'
 import * as climate from './climate'
 import * as pruning from './pruning'
 import * as stake from './stake'
+import * as windcheck from './windcheck'
 import * as mulch from './mulch'
 import * as root from './root'
 import * as canopy from './canopy'
@@ -36,6 +37,7 @@ const DOMAINS = {
   climate,
   pruning,
   stake,
+  windcheck,
   mulch,
   root,
   canopy,

@@ -7,7 +7,10 @@
     "dev": "vite",
     "build": "vue-tsc --noEmit && vite build",
     "preview": "vite preview",
-    "typecheck": "vue-tsc --noEmit"
+    "typecheck": "vue-tsc --noEmit",
+    "test:windcheck": "node tests/run-tests.mjs",
+    "test:render": "node tests/render-smoke.mjs",
+    "test:interaction": "node tests/interaction-smoke.mjs"
   },
   "dependencies": {
     "vue": "^3.4.21",

@@ -4,8 +4,10 @@ export const MODULE = 'stake'
 export const ENTITY = '支撑桩'
 export const NAME = '支撑桩'
 export const OPERATION_TERM = "确认支撑桩"
-export const FIELDS = ["桩体编号", "安装日期", "桩体材质", "是否需要更换", "登记编号", "负责人", "附注"]
+export const FIELDS = ["桩体编号", "安装日期", "桩体材质", "桩脚分区", "牵绳分区", "是否需要更换", "登记编号", "负责人", "附注", "复检触发单"]
 export const REQUIRED_FIELDS = ["桩体编号", "安装日期", "桩体材质"]
+export const READONLY_FIELDS = ["复检触发单"]
+export const CUSTOM_ACTIONS = ["申请大风复检"]
 export const STATUS_ORDER = ["草稿", "待确认", "已确认", "已撤回"]
 export const ACTION_RULES: Record<string, string> = {"确认支撑桩": "已确认", "提交确认": "待确认", "撤回记录": "已撤回"}
 

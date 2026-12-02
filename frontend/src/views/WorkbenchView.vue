@@ -6,7 +6,7 @@
         <p class="page-desc">{{ meta.desc }}</p>
       </div>
       <div class="page-actions">
-        <button class="btn primary" data-testid="open-create" type="button" @click="openCreate">
+        <button v-if="meta.creatable !== false" class="btn primary" data-testid="open-create" type="button" @click="openCreate">
           登记{{ meta.entity }}
         </button>
         <button class="btn" data-testid="export" type="button" @click="exportRows">
@@ -51,6 +51,15 @@
           <td>{{ row.status }}</td>
           <td class="row-actions">
             <button
+              v-if="meta.editable !== false"
+              class="link"
+              type="button"
+              :data-testid="`edit-${row.id}`"
+              @click="openEdit(row)"
+            >
+              更正
+            </button>
+            <button
               v-for="action in meta.actions"
               :key="action"
               class="link"
@@ -64,7 +73,7 @@
         </tr>
         <tr v-if="!rows.length">
           <td :colspan="meta.fields.length + 2" class="empty-state">
-            暂无{{ meta.name }}数据，可先登记{{ meta.entity }}
+            暂无{{ meta.name }}数据<template v-if="meta.creatable !== false">，可先登记{{ meta.entity }}</template>
           </td>
         </tr>
       </tbody>
@@ -72,15 +81,41 @@
 
     <div v-if="showCreate" class="modal-backdrop" data-testid="create-modal">
       <form class="modal" @submit.prevent="submitCreate">
-        <h3>登记{{ meta.entity }}</h3>
-        <label v-for="field in meta.fields" :key="field" class="create-field">
+        <h3>{{ editingId === null ? `登记${meta.entity}` : `更正${meta.entity}` }}</h3>
+        <label v-for="field in editableFields" :key="field" class="create-field">
           <span>{{ field }}</span>
-          <input v-model="createValues[field]" :data-testid="`create-${field}`" :required="meta.fields.slice(0, 3).includes(field)" />
+          <input v-model="formValues[field]" :data-testid="`form-${field}`" :required="requiredFormFields.includes(field)" />
         </label>
+        <p v-if="editingId !== null && readonlyFields.size" class="page-desc">
+          只读字段不在表单中：{{ [...readonlyFields].join('、') }}，更正时保留原值。
+        </p>
         <div class="page-actions">
           <button class="btn" type="button" @click="showCreate = false">取消</button>
-          <button class="btn primary" data-testid="submit-create" type="submit" :disabled="creating">
-            {{ creating ? '提交中…' : '确认登记' }}
+          <button class="btn primary" data-testid="submit-create" type="submit" :disabled="submitting">
+            {{ submitting ? '提交中…' : editingId === null ? '确认登记' : '保存更正' }}
+          </button>
+        </div>
+      </form>
+    </div>
+
+    <div v-if="showComplete" class="modal-backdrop" data-testid="complete-modal">
+      <form class="modal" @submit.prevent="submitComplete">
+        <h3>办结触发单 {{ completeRow?.["触发单号"] }}</h3>
+        <p class="page-desc">
+          观测时段 {{ completeRow?.["观测时段"] }} ｜ 采用实测 {{ completeRow?.["采用实测"] }} ｜ 原实测快照存档不可改写
+        </p>
+        <label class="create-field">
+          <span>受检部件</span>
+          <input v-model="completeValues.受检部件" data-testid="complete-受检部件" required />
+        </label>
+        <label class="create-field">
+          <span>复检结论</span>
+          <input v-model="completeValues.复检结论" data-testid="complete-复检结论" required />
+        </label>
+        <div class="page-actions">
+          <button class="btn" type="button" @click="showComplete = false">取消</button>
+          <button class="btn primary" data-testid="submit-complete" type="submit" :disabled="submitting">
+            {{ submitting ? '提交中…' : '确认办结并回写气候记录' }}
           </button>
         </div>
       </form>
@@ -102,8 +137,10 @@ import {
   listEntries,
   moduleMeta,
   runAction as applyAction,
+  updateEntry,
 } from '@/api/local-service'
 import type { EntryRow } from '@/data/types'
+import { domainFor } from '@/domain'
 
 const props = defineProps<{ moduleKey: string }>()
 const meta = moduleMeta(props.moduleKey)
@@ -113,15 +150,22 @@ const errorMessage = ref('')
 const filters = ref<Record<string, string>>({})
 const filterFields = meta.fields.slice(0, 3)
 const showCreate = ref(false)
-const creating = ref(false)
-const createValues = ref<Record<string, string>>({})
+const showComplete = ref(false)
+const submitting = ref(false)
+const editingId = ref<number | null>(null)
+const formValues = ref<Record<string, string>>({})
+const completeRow = ref<EntryRow | null>(null)
+const completeValues = ref<Record<string, string>>({ 受检部件: '', 复检结论: '' })
+const readonlyFields = new Set(meta.readonlyFields ?? [])
+const editableFields = meta.fields.filter((field) => !readonlyFields.has(field))
+// 必填以领域校验为准（如气候记录阵风风级允许留空，留空观测不能当实测）。
+const requiredFormFields = (domainFor(meta.key).REQUIRED_FIELDS ?? []).filter((field: string) => !readonlyFields.has(field))
+const pendingStatus = meta.pendingStatus ?? meta.statuses[1]
+const doneStatus = meta.doneStatus ?? meta.statuses[meta.statuses.length - 1]
 const stats = computed(() => [
   { label: meta.metrics[0], value: total.value },
-  { label: meta.metrics[1], value: rows.value.filter((row) => row.status === meta.statuses[1]).length },
-  {
-    label: meta.metrics[2],
-    value: rows.value.filter((row) => row.status === (meta.statuses.includes('已确认') ? '已确认' : meta.statuses[meta.statuses.length - 1])).length,
-  },
+  { label: meta.metrics[1], value: rows.value.filter((row) => row.status === pendingStatus).length },
+  { label: meta.metrics[2], value: rows.value.filter((row) => String(row.status) === doneStatus).length },
 ])
 const statusSummary = computed(() =>
   meta.statuses.map((status) => ({
@@ -145,30 +189,67 @@ async function exportRows() {
 }
 
 function openCreate() {
-  createValues.value = Object.fromEntries(meta.fields.map((field) => [field, '']))
+  editingId.value = null
+  formValues.value = Object.fromEntries(editableFields.map((field) => [field, '']))
+  errorMessage.value = ''
+  showCreate.value = true
+}
+
+function openEdit(row: EntryRow) {
+  editingId.value = Number(row.id)
+  formValues.value = Object.fromEntries(editableFields.map((field) => [field, String(row[field] ?? '')]))
   errorMessage.value = ''
   showCreate.value = true
 }
 
 async function submitCreate() {
-  creating.value = true
+  submitting.value = true
   errorMessage.value = ''
   try {
-    const result = await createEntry(meta.key, createValues.value)
+    const result = editingId.value === null
+      ? await createEntry(meta.key, formValues.value)
+      : await updateEntry(meta.key, editingId.value, formValues.value)
     if (!result.ok) throw new Error(result.message)
     showCreate.value = false
     await reload()
   } catch (error) {
-    errorMessage.value = error instanceof Error ? error.message : '登记失败'
+    errorMessage.value = error instanceof Error ? error.message : '保存失败'
   } finally {
-    creating.value = false
+    submitting.value = false
   }
 }
 
-async function runAction(action: string, row: EntryRow) {
+function runAction(action: string, row: EntryRow) {
+  if (meta.key === 'windcheck' && action === '办结检查') {
+    completeRow.value = row
+    completeValues.value = { 受检部件: String(row["受检部件"] ?? ''), 复检结论: '' }
+    errorMessage.value = ''
+    showComplete.value = true
+    return
+  }
+  void doAction(action, row, {})
+}
+
+async function submitComplete() {
+  if (!completeRow.value) return
+  submitting.value = true
   errorMessage.value = ''
   try {
-    const result = await applyAction(meta.key, Number(row.id), action)
+    const result = await applyAction(meta.key, Number(completeRow.value.id), '办结检查', completeValues.value)
+    if (!result.ok) throw new Error(result.message)
+    showComplete.value = false
+    await reload()
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : '办结失败'
+  } finally {
+    submitting.value = false
+  }
+}
+
+async function doAction(action: string, row: EntryRow, values: Record<string, string>) {
+  errorMessage.value = ''
+  try {
+    const result = await applyAction(meta.key, Number(row.id), action, values)
     if (!result.ok) throw new Error(result.message)
     await reload()
   } catch (error) {
